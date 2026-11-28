@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Art Space</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none}
+body{font-family:Arial,sans-serif;background:#2b2b33;color:#eee;display:flex;height:100vh;overflow:hidden}
+#left{width:210px;background:#383842;padding:10px;overflow-y:auto}
+#right{width:190px;background:#383842;padding:10px;overflow-y:auto}
+#center{flex:1;display:flex;align-items:center;justify-content:center;overflow:auto;background:#1f1f25}
+h3{font-size:13px;margin:10px 0 6px;color:#aab}
+.brush{display:block;width:100%;padding:7px;margin:3px 0;background:#4a4a58;border:2px solid transparent;border-radius:6px;color:#eee;cursor:pointer;text-align:left;font-size:13px}
+.brush.active{border-color:#ff7eb6;background:#5a4a64}
+label{font-size:12px;display:block;margin-top:8px}
+input[type=range]{width:100%}
+input[type=color]{width:100%;height:36px;border:none}
+button.act{padding:7px;margin:3px 2px;background:#5a5a6a;border:none;border-radius:6px;color:#fff;cursor:pointer;font-size:12px}
+#stage{position:relative;background:#fff;box-shadow:0 0 20px #000;touch-action:none}
+#stage canvas{position:absolute;left:0;top:0}
+.layer{display:flex;align-items:center;gap:4px;padding:6px;margin:3px 0;background:#4a4a58;border-radius:6px;font-size:12px;border:2px solid transparent;cursor:pointer}
+.layer.active{border-color:#7ec8ff}
+.layer span{flex:1}
+</style>
+</head>
+<body>
+<div id="left">
+<h3>PINCÉIS BÁSICOS</h3>
+<div id="basic"></div>
+<h3>PINCÉIS TEMÁTICOS</h3>
+<div id="themed"></div>
+</div>
+<div id="center"><div id="stage"></div></div>
+<div id="right">
+<h3>COR</h3>
+<input type="color" id="color" value="#222222">
+<label>Tamanho: <b id="sv">12</b></label>
+<input type="range" id="size" min="2" max="120" value="12">
+<label>Opacidade: <b id="ov">100</b>%</label>
+<input type="range" id="opacity" min="5" max="100" value="100">
+<h3>AÇÕES</h3>
+<button class="act" id="undo">Desfazer</button><button class="act" id="redo">Refazer</button>
+<button class="act" id="clear">Limpar camada</button><button class="act" id="save">Salvar PNG</button>
+<h3>CAMADAS</h3>
+<button class="act" id="addLayer">+ Nova</button><button class="act" id="delLayer">Apagar</button>
+<button class="act" id="up">Subir</button><button class="act" id="down">Descer</button>
+<div id="layers"></div>
+</div>
+<script>
+const W=900,H=650;
+const stage=document.getElementById('stage');
+stage.style.width=W+'px';stage.style.height=H+'px';
+let layers=[],current=null,history=[],future=[];
+let brush='pencil',drawing=false,last=null,dist=0;
+
+const basic=[['pencil','Lápis'],['ink','Caneta nanquim'],['air','Aerógrafo'],['marker','Marcador'],['eraser','Borracha']];
+const themed=[['building','Prédios'],['tree','Árvores'],['jewel','Joias'],['star','Estrelas'],['flower','Flores'],['cloud','Nuvens'],['leaf','Folhas'],['grass','Grama']];
+
+function makeButtons(list,el){list.forEach(([id,name])=>{const b=document.createElement('button');b.className='brush'+(id===brush?' active':'');b.textContent=name;b.dataset.id=id;b.onclick=()=>{brush=id;document.querySelectorAll('.brush').forEach(x=>x.classList.toggle('active',x.dataset.id===id))};document.getElementById(el).appendChild(b)})}
+makeButtons(basic,'basic');makeButtons(themed,'themed');
+
+function newLayer(name){const c=document.createElement('canvas');c.width=W;c.height=H;stage.appendChild(c);const l={canvas:c,ctx:c.getContext('2d'),name:name||('Camada '+(layers.length+1)),visible:true};layers.push(l);current=l;renderLayers();return l}
+function renderLayers(){const box=document.getElementById('layers');box.innerHTML='';[...layers].reverse().forEach(l=>{const d=document.createElement('div');d.className='layer'+(l===current?' active':'');const s=document.createElement('span');s.textContent=l.name;const v=document.createElement('button');v.className='act';v.textContent=l.visible?'👁':'—';v.onclick=e=>{e.stopPropagation();l.visible=!l.visible;l.canvas.style.display=l.visible?'block':'none';renderLayers()};d.onclick=()=>{current=l;renderLayers()};d.append(s,v);box.appendChild(d)});layers.forEach((l,i)=>l.canvas.style.zIndex=i)}
+
+const bg=document.createElement('canvas');
+newLayer('Fundo');newLayer('Desenho');
+
+function snapshot(){return layers.map(l=>l.ctx.getImageData(0,0,W,H))}
+function saveState(){history.push({i:layers.indexOf(current),d:current.ctx.getImageData(0,0,W,H)});if(history.length>40)history.shift();future=[]}
+function undo(){const h=history.pop();if(!h)return;const l=layers[h.i];future.push({i:h.i,d:l.ctx.getImageData(0,0,W,H)});l.ctx.putImageData(h.d,0,0)}
+function redo(){const f=future.pop();if(!f)return;const l=layers[f.i];history.push({i:f.i,d:l.ctx.getImageData(0,0,W,H)});l.ctx.putImageData(f.d,0,0)}
+
+const colorEl=document.getElementById('color'),sizeEl=document.getElementById('size'),opEl=document.getElementById('opacity');
+sizeEl.oninput=()=>document.getElementById('sv').textContent=sizeEl.value;
+opEl.oninput=()=>document.getElementById('ov').textContent=opEl.value;
+
+function rnd(a,b){return a+Math.random()*(b-a)}
+function shade(hex,amt){let n=parseInt(hex.slice(1),16),r=(n>>16)+amt,g=((n>>8)&255)+amt,b=(n&255)+amt;r=Math.max(0,Math.min(255,r));g=Math.max(0,Math.min(255,g));b=Math.max(0,Math.min(255,b));return `rgb(${r},${g},${b})`}
+
+/* ---------- carimbos temáticos ---------- */
+function stamp(ctx,type,x,y,s,col){
+ctx.save();ctx.translate(x,y);
+if(type==='building'){
+const w=s*rnd(.8,1.4),h=s*rnd(2,4);
+ctx.fillStyle=col;ctx.fillRect(-w/2,-h,w,h);
+ctx.fillStyle=shade(col,-40);ctx.fillRect(w/2,-h,w*.25,h);
+ctx.fillStyle='rgba(255,240,150,.9)';
+const cols=Math.max(2,Math.floor(w/(s*.35))),rows=Math.max(3,Math.floor(h/(s*.5)));
+for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){if(Math.random()>.25)ctx.fillRect(-w/2+w*(i+.25)/cols,-h+h*(j+.2)/rows,w/cols*.5,h/rows*.5)}
+}
+else if(type==='tree'){
+const h=s*rnd(2,3);
+ctx.fillStyle='#6b4423';ctx.fillRect(-s*.12,-h*.4,s*.24,h*.4);
+for(let i=0;i<4;i++){ctx.fillStyle=shade(col,i*12-20);ctx.beginPath();ctx.arc(rnd(-s*.4,s*.4),-h*.6-rnd(0,h*.35),s*rnd(.5,.8),0,7);ctx.fill()}
+}
+else if(type==='jewel'){
+const r=s*.8;
+const g=ctx.createLinearGradient(-r,-r,r,r);g.addColorStop(0,shade(col,70));g.addColorStop(.5,col);g.addColorStop(1,shade(col,-60));
+ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(-r*.6,-r*.6);ctx.lineTo(r*.6,-r*.6);ctx.lineTo(r,0);ctx.lineTo(0,r*1.1);ctx.lineTo(-r,0);ctx.closePath();ctx.fill();
+ctx.strokeStyle='rgba(255,255,255,.7)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(-r*.6,-r*.6);ctx.lineTo(-r*.3,0);ctx.lineTo(0,-r*.6);ctx.lineTo(r*.3,0);ctx.lineTo(r*.6,-r*.6);ctx.moveTo(-r,0);ctx.lineTo(r,0);ctx.moveTo(-r*.3,0);ctx.lineTo(0,r*1.1);ctx.lineTo(r*.3,0);ctx.stroke();
+ctx.fillStyle='rgba(255,255,255,.9)';ctx.beginPath();ctx.arc(-r*.3,-r*.35,r*.1,0,7);ctx.fill();
+}
+else if(type==='star'){
+ctx.rotate(rnd(0,6.28));ctx.fillStyle=col;ctx.beginPath();
+for(let i=0;i<10;i++){const r=i%2?s*.35:s*.85,a=i*Math.PI/5;ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r)}
+ctx.closePath();ctx.fill();
+}
+else if(type==='flower'){
+const n=6;ctx.fillStyle=col;
+for(let i=0;i<n;i++){ctx.save();ctx.rotate(i*6.283/n);ctx.beginPath();ctx.ellipse(0,-s*.5,s*.25,s*.5,0,0,7);ctx.fill();ctx.restore()}
+ctx.fillStyle='#ffd23f';ctx.beginPath();ctx.arc(0,0,s*.25,0,7);ctx.fill();
+}
+else if(type==='cloud'){
+ctx.fillStyle=col;
+for(let i=0;i<5;i++){ctx.beginPath();ctx.arc((i-2)*s*.45,rnd(-s*.2,s*.1),s*rnd(.4,.7),0,7);ctx.fill()}
+}
+else if(type==='leaf'){
+ctx.rotate(rnd(0,6.28));ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(0,-s);ctx.quadraticCurveTo(s*.7,-s*.2,0,s*.6);ctx.quadraticCurveTo(-s*.7,-s*.2,0,-s);ctx.fill();
+ctx.strokeStyle=shade(col,-50);ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(0,-s*.9);ctx.lineTo(0,s*.7);ctx.stroke();
+}
+else if(type==='grass'){
+ctx.strokeStyle=col;ctx.lineWidth=Math.max(1.5,s*.06);ctx.lineCap='round';
+for(let i=0;i<7;i++){const bx=rnd(-s*.6,s*.6),hh=s*rnd(.5,1.3);ctx.beginPath();ctx.moveTo(bx,0);ctx.quadraticCurveTo(bx+rnd(-s*.3,s*.3),-hh*.5,bx+rnd(-s*.4,s*.4),-hh);ctx.stroke()}
+}
+ctx.restore()}
+
+const themedIds=themed.map(t=>t[0]);
+
+/* ---------- desenho ---------- */
+function pos(e){const r=stage.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height,p:e.pressure&&e.pressure>0?e.pressure:1}}
+
+function drawSegment(a,b){
+const ctx=current.ctx,size=+sizeEl.value,col=colorEl.value,op=opEl.value/100;
+ctx.globalAlpha=op;ctx.lineCap='round';ctx.lineJoin='round';
+if(brush==='eraser'){ctx.globalCompositeOperation='destination-out';ctx.globalAlpha=1;ctx.lineWidth=size;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.globalCompositeOperation='source-over';return}
+if(brush==='pencil'){ctx.strokeStyle=col;ctx.lineWidth=Math.max(1,size*.4*b.p);ctx.globalAlpha=op*.8;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+ctx.fillStyle=col;for(let i=0;i<size*.6;i++){ctx.globalAlpha=op*.25;ctx.fillRect(b.x+rnd(-size/3,size/3),b.y+rnd(-size/3,size/3),1,1)}}
+else if(brush==='ink'){ctx.strokeStyle=col;ctx.lineWidth=Math.max(1,size*.5*(.4+b.p*.8));ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+else if(brush==='air'){ctx.fillStyle=col;const n=size*1.2;for(let i=0;i<n;i++){const ang=rnd(0,6.28),r=rnd(0,size)*Math.random();ctx.globalAlpha=op*.18;ctx.fillRect(b.x+Math.cos(ang)*r,b.y+Math.sin(ang)*r,1.6,1.6)}}
+else if(brush==='marker'){ctx.strokeStyle=col;ctx.lineWidth=size;ctx.globalAlpha=op*.5;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+ctx.globalAlpha=1}
+
+stage.addEventListener('pointerdown',e=>{if(!current||!current.visible)return;stage.setPointerCapture(e.pointerId);saveState();drawing=true;last=pos(e);dist=0;
+if(themedIds.includes(brush)){current.ctx.globalAlpha=opEl.value/100;stamp(current.ctx,brush,last.x,last.y,+sizeEl.value,colorEl.value);current.ctx.globalAlpha=1}else drawSegment(last,last)});
+stage.addEventListener('pointermove',e=>{if(!drawing)return;const p=pos(e);
+if(themedIds.includes(brush)){const d=Math.hypot(p.x-last.x,p.y-last.y);dist+=d;const gap=+sizeEl.value*(brush==='building'?1.1:.9);if(dist>gap){dist=0;current.ctx.globalAlpha=opEl.value/100;stamp(current.ctx,brush,p.x,p.y,+sizeEl.value,colorEl.value);current.ctx.globalAlpha=1}}
+else drawSegment(last,p);last=p});
+window.addEventListener('pointerup',()=>{drawing=false});
+
+/* ---------- botões ---------- */
+document.getElementById('undo').onclick=undo;
+document.getElementById('redo').onclick=redo;
+document.getElementById('clear').onclick=()=>{saveState();current.ctx.clearRect(0,0,W,H)};
+document.getElementById('addLayer').onclick=()=>newLayer();
+document.getElementById('delLayer').onclick=()=>{if(layers.length<2)return;const i=layers.indexOf(current);stage.removeChild(current.canvas);layers.splice(i,1);current=layers[Math.max(0,i-1)];renderLayers()};
+document.getElementById('up').onclick=()=>{const i=layers.indexOf(current);if(i<layers.length-1){[layers[i],layers[i+1]]=[layers[i+1],layers[i]];renderLayers()}};
+document.getElementById('down').onclick=()=>{const i=layers.indexOf(current);if(i>0){[layers[i],layers[i-1]]=[layers[i-1],layers[i]];renderLayers()}};
+document.getElementById('save').onclick=()=>{const out=document.createElement('canvas');out.width=W;out.height=H;const o=out.getContext('2d');layers.forEach(l=>{if(l.visible)o.drawImage(l.canvas,0,0)});const a=document.createElement('a');a.download='meu-desenho.png';a.href=out.toDataURL();a.click()};
+window.addEventListener('keydown',e=>{if(e.ctrlKey&&e.key==='z'){e.preventDefault();undo()}if(e.ctrlKey&&e.key==='y'){e.preventDefault();redo()}});
+
+/* fundo branco na primeira camada */
+layers[0].ctx.fillStyle='#fff';layers[0].ctx.fillRect(0,0,W,H);
+current=layers[1];renderLayers();
+</script>
+</body>
+  </html>
